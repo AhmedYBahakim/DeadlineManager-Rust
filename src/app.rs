@@ -14,7 +14,9 @@ use crate::notes_view::{render_notes, NotesState};
 use crate::settings::AppSettings;
 use crate::theme::{apply_egui_theme, get_theme, Theme};
 use crate::timeline_view::{render_timeline, TimelineAction};
-use crate::tray::{show_balloon_notification, TrayAction, TrayController, ICON_PNG_BYTES};
+use crate::tray::{
+    show_balloon_notification, wake_hidden_window, TrayAction, TrayController, ICON_PNG_BYTES,
+};
 use crate::widgets::{ghost_button, primary_button, toggle_pill_button};
 use chrono::NaiveDate;
 use egui::{
@@ -109,7 +111,23 @@ impl DeadlineManagerApp {
             None
         };
 
-        let tray = TrayController::new();
+        let tray = TrayController::new(cc.egui_ctx.clone());
+
+        // Background watcher to wake the hidden Win32/eframe window when a second instance
+        // connects via SingleInstance while the primary window is hidden in the tray.
+        {
+            let ctx_wake = cc.egui_ctx.clone();
+            let flag_wake = Arc::clone(&show_requested_flag);
+            let _ = std::thread::Builder::new()
+                .name("deadline-ipc-wake".to_string())
+                .spawn(move || loop {
+                    std::thread::sleep(Duration::from_millis(120));
+                    if flag_wake.load(Ordering::SeqCst) {
+                        wake_hidden_window();
+                        ctx_wake.request_repaint();
+                    }
+                });
+        }
         let app_icon_tex = load_png_texture(&cc.egui_ctx, "app_icon_hdr", ICON_PNG_BYTES);
         let settings_dark_tex =
             load_png_texture(&cc.egui_ctx, "settings_dark_hdr", SETTINGS_DARK_PNG);
