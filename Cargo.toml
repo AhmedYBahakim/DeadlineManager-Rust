@@ -1,0 +1,35 @@
+[package]
+name = "DeadlineManager"
+version = "1.0.0"
+edition = "2021"
+description = "Desktop deadline tracker with Timeline, Calendar, and Notes dashboards"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+egui_commonmark = "0.20"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+chrono = { version = "0.4", features = ["serde"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+csv = "1.3"
+tray-icon = "0.19"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+winreg = "0.52"
+windows-sys = { version = "0.59", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_Foundation",
+    "Win32_System_Com",
+] }
+
+[build-dependencies]
+winres = "0.1"
+
+[dev-dependencies]
+tempfile = "3.13"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
