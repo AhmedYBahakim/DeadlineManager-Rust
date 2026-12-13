@@ -3,7 +3,6 @@ use crate::models::{
     categories_list, get_workflow_config, now_local, Deadline, Note, Subtask, PRIORITIES,
     RECURRENCES, VERSION,
 };
-use crate::settings::parse_categories_text;
 use crate::theme::{blend_over, hex, Theme};
 use crate::widgets::{
     card_action_button, ghost_button, primary_button, section_field_label, toggle_pill_button,
@@ -229,6 +228,7 @@ impl EditorDialog {
 
         egui::Window::new(win_title)
             .id(egui::Id::new("deadline_editor_modal"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -762,6 +762,7 @@ impl SubtaskDialog {
 
         egui::Window::new("Subtasks")
             .id(egui::Id::new("subtask_checklist_modal"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -860,7 +861,10 @@ pub struct SettingsDialog {
     pub theme_choice: String,
     pub default_view: String,
     pub startup_enabled: bool,
-    pub categories_text: String,
+    pub categories: Vec<(String, String)>,
+    pub selected_cat_idx: Option<usize>,
+    pub cat_edit_name: String,
+    pub cat_edit_rgb: [u8; 3],
     pub critical_hours: i64,
     pub soon_days: i64,
     pub window_days: i64,
@@ -869,17 +873,22 @@ pub struct SettingsDialog {
 impl SettingsDialog {
     pub fn new(current_theme: &str, default_view: &str) -> Self {
         let wf = get_workflow_config();
-        let categories_text = wf
-            .categories
-            .iter()
-            .map(|(n, c)| format!("{}: {}", n, c))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let categories = wf.categories;
+        let (selected_cat_idx, cat_edit_name, cat_edit_rgb) =
+            if let Some((name, col)) = categories.first() {
+                let c = hex(col);
+                (Some(0), name.clone(), [c.r(), c.g(), c.b()])
+            } else {
+                (None, String::new(), [76, 130, 247])
+            };
         Self {
             theme_choice: current_theme.to_string(),
             default_view: default_view.to_string(),
             startup_enabled: autostart::is_enabled(),
-            categories_text,
+            categories,
+            selected_cat_idx,
+            cat_edit_name,
+            cat_edit_rgb,
             critical_hours: wf.critical_hours,
             soon_days: wf.soon_days,
             window_days: wf.window_days,
@@ -896,11 +905,12 @@ impl SettingsDialog {
 
         egui::Window::new("Settings")
             .id(egui::Id::new("settings_modal"))
+            .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .fixed_size(vec2(580.0, 610.0))
+            .fixed_size(vec2(580.0, 650.0))
             .frame(
                 Frame::NONE
                     .fill(theme.bg)
@@ -1046,25 +1056,163 @@ impl SettingsDialog {
 
                 // Categories & Urgency Windows section
                 settings_section(ui, theme, "Categories & Urgency Windows", |ui| {
+                    // Selectable category chips/list
                     Frame::NONE
                         .fill(theme.bg)
                         .stroke(Stroke::new(1.0_f32, theme.border))
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(Margin::symmetric(8, 6))
                         .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
                             ScrollArea::vertical()
                                 .id_salt("settings_cats_scroll")
-                                .max_height(70.0)
+                                .min_scrolled_height(78.0)
+                                .max_height(82.0)
                                 .show(ui, |ui| {
-                                    ui.add(
-                                        TextEdit::multiline(&mut self.categories_text)
-                                            .desired_rows(3)
-                                            .frame(false)
-                                            .desired_width(f32::INFINITY),
-                                    )
-                                    .on_hover_text("One category per line: Name: #hexcolor");
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                                        for idx in 0..self.categories.len() {
+                                            let (name, col_hex) = &self.categories[idx];
+                                            let is_sel = self.selected_cat_idx == Some(idx);
+                                            let dot_col = hex(col_hex);
+                                            let bg = if is_sel {
+                                                blend_over(theme.surface, theme.accent, 0.16)
+                                            } else {
+                                                theme.surface
+                                            };
+                                            let border_col = if is_sel {
+                                                theme.accent
+                                            } else {
+                                                theme.border
+                                            };
+
+                                            let resp = Frame::NONE
+                                                .fill(bg)
+                                                .stroke(Stroke::new(1.0_f32, border_col))
+                                                .corner_radius(CornerRadius::same(7))
+                                                .inner_margin(Margin::symmetric(8, 4))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                                        let (r, _) = ui.allocate_exact_size(
+                                                            vec2(10.0, 10.0),
+                                                            Sense::hover(),
+                                                        );
+                                                        ui.painter().circle_filled(
+                                                            r.center(),
+                                                            4.5,
+                                                            dot_col,
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(name)
+                                                                .size(12.0)
+                                                                .color(theme.text),
+                                                        );
+                                                    });
+                                                })
+                                                .response
+                                                .interact(Sense::click());
+
+                                            if resp.hovered() {
+                                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                            }
+                                            if resp.clicked() {
+                                                self.selected_cat_idx = Some(idx);
+                                                self.cat_edit_name = name.clone();
+                                                self.cat_edit_rgb =
+                                                    [dot_col.r(), dot_col.g(), dot_col.b()];
+                                            }
+                                        }
+                                    });
                                 });
                         });
+
+                    // Category editor row: Color picker + Name + Add / Update / Remove buttons
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.color_edit_button_srgb(&mut self.cat_edit_rgb)
+                            .on_hover_text("Pick category color");
+
+                        ui.add(
+                            TextEdit::singleline(&mut self.cat_edit_name)
+                                .hint_text("Category name")
+                                .desired_width(175.0),
+                        );
+
+                        let trimmed = self.cat_edit_name.trim().to_string();
+                        let hex_str = format!(
+                            "#{:02x}{:02x}{:02x}",
+                            self.cat_edit_rgb[0], self.cat_edit_rgb[1], self.cat_edit_rgb[2]
+                        );
+
+                        if card_action_button(ui, theme, "Add")
+                            .on_hover_text("Add as a new category")
+                            .clicked()
+                            && !trimmed.is_empty()
+                        {
+                            if let Some(pos) =
+                                self.categories.iter().position(|(n, _)| n == &trimmed)
+                            {
+                                self.categories[pos].1 = hex_str;
+                                self.selected_cat_idx = Some(pos);
+                            } else {
+                                self.categories.push((trimmed, hex_str));
+                                self.selected_cat_idx = Some(self.categories.len() - 1);
+                            }
+                        }
+
+                        ui.add_enabled_ui(
+                            self.selected_cat_idx.is_some()
+                                && !self.cat_edit_name.trim().is_empty(),
+                            |ui| {
+                                if card_action_button(ui, theme, "Update")
+                                    .on_hover_text("Update the selected category")
+                                    .clicked()
+                                {
+                                    if let Some(idx) = self.selected_cat_idx {
+                                        if idx < self.categories.len() {
+                                            self.categories[idx] = (
+                                                self.cat_edit_name.trim().to_string(),
+                                                format!(
+                                                    "#{:02x}{:02x}{:02x}",
+                                                    self.cat_edit_rgb[0],
+                                                    self.cat_edit_rgb[1],
+                                                    self.cat_edit_rgb[2]
+                                                ),
+                                            );
+                                        }
+                                    }
+                                }
+                            },
+                        );
+
+                        ui.add_enabled_ui(
+                            self.selected_cat_idx.is_some() && self.categories.len() > 1,
+                            |ui| {
+                                if card_action_button(ui, theme, "Remove")
+                                    .on_hover_text("Remove the selected category")
+                                    .clicked()
+                                {
+                                    if let Some(idx) = self.selected_cat_idx {
+                                        if idx < self.categories.len() {
+                                            self.categories.remove(idx);
+                                            if self.categories.is_empty() {
+                                                self.selected_cat_idx = None;
+                                                self.cat_edit_name.clear();
+                                            } else {
+                                                let next = idx.min(self.categories.len() - 1);
+                                                self.selected_cat_idx = Some(next);
+                                                let (n, c) = &self.categories[next];
+                                                let col = hex(c);
+                                                self.cat_edit_name = n.clone();
+                                                self.cat_edit_rgb = [col.r(), col.g(), col.b()];
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        );
+                    });
 
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -1108,7 +1256,7 @@ impl SettingsDialog {
                                 theme: self.theme_choice.clone(),
                                 default_view: self.default_view.clone(),
                                 autostart: self.startup_enabled,
-                                categories: parse_categories_text(&self.categories_text),
+                                categories: self.categories.clone(),
                                 critical_hours: self.critical_hours,
                                 soon_days: self.soon_days,
                                 window_days: self.window_days,

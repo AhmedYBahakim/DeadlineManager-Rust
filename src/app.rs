@@ -839,6 +839,7 @@ impl DeadlineManagerApp {
             let mut confirm = false;
             egui::Window::new("Delete deadline")
                 .id(egui::Id::new("delete_deadline_modal"))
+                .order(egui::Order::Foreground)
                 .title_bar(false)
                 .collapsible(false)
                 .resizable(false)
@@ -906,6 +907,7 @@ impl DeadlineManagerApp {
             let mut close = ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter));
             egui::Window::new("Startup setting")
                 .id(egui::Id::new("warning_modal"))
+                .order(egui::Order::Foreground)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))

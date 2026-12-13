@@ -35,6 +35,7 @@ pub fn default_categories() -> Vec<(String, String)> {
         ("Test".to_string(), "#e2536b".to_string()),
         ("Meeting".to_string(), "#26a679".to_string()),
         ("Personal".to_string(), "#9b6cf0".to_string()),
+        ("Subscription".to_string(), "#f59e0b".to_string()),
         ("Other".to_string(), "#7b8794".to_string()),
     ]
 }

@@ -552,6 +552,7 @@ pub fn render_notes(
         let mut close_modal = false;
         let mut confirm = false;
         egui::Window::new("Delete note")
+            .order(egui::Order::Foreground)
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
