@@ -1,5 +1,5 @@
 use crate::models::{
-    category_color, deadline_matches, format_clock, format_due, now_local, Deadline,
+    deadline_matches, format_clock, format_due, now_local, Deadline, WorkflowConfig,
 };
 use crate::theme::{blend_over, calendar_chip_colors, hex, Theme};
 use crate::widgets::{
@@ -88,6 +88,7 @@ pub fn render_calendar(
     search_query: &str,
     category_filter: &str,
     theme: &Theme,
+    cfg: &WorkflowConfig,
 ) -> Option<CalendarAction> {
     let today = now_local().date();
 
@@ -204,6 +205,7 @@ pub fn render_calendar(
                                             vec2(col_w, row_h),
                                             by_day.get(&day).map(|v| v.as_slice()).unwrap_or(&[]),
                                             theme,
+                                            cfg,
                                         ) {
                                             *action = Some(cell_act);
                                         }
@@ -280,7 +282,7 @@ pub fn render_calendar(
                                         ui.spacing_mut().item_spacing.y = 8.0;
                                         for d in entries {
                                             if let Some(side_act) =
-                                                render_side_entry(ui, d, theme)
+                                                render_side_entry(ui, d, theme, cfg)
                                             {
                                                 *action = Some(side_act);
                                             }
@@ -324,6 +326,7 @@ fn render_day_cell(
     size: egui::Vec2,
     items: &[Deadline],
     theme: &Theme,
+    cfg: &WorkflowConfig,
 ) -> Option<CalendarAction> {
     let mut action: Option<CalendarAction> = None;
     let outside = day.month() != state.month || day.year() != state.year;
@@ -410,7 +413,7 @@ fn render_day_cell(
             } else {
                 deadline.category.as_str()
             };
-            let (c_bg, c_fg) = calendar_chip_colors(theme, cat_for_color, bg, hovered);
+            let (c_bg, c_fg) = calendar_chip_colors(theme, cat_for_color, bg, hovered, cfg);
             ui.painter()
                 .rect_filled(chip_rect, CornerRadius::same(4), c_bg);
 
@@ -470,6 +473,7 @@ fn render_side_entry(
     ui: &mut Ui,
     deadline: &Deadline,
     theme: &Theme,
+    cfg: &WorkflowConfig,
 ) -> Option<CalendarAction> {
     let mut action: Option<CalendarAction> = None;
 
@@ -485,7 +489,7 @@ fn render_side_entry(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 let (dot_rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
-                let dot_color = hex(&category_color(&deadline.category));
+                let dot_color = hex(&cfg.category_color(&deadline.category));
                 ui.painter().circle_filled(
                     egui::pos2(dot_rect.center().x, dot_rect.top() + 7.0),
                     4.0,

@@ -1,4 +1,4 @@
-use crate::models::{category_color, Deadline};
+use crate::models::{Deadline, WorkflowConfig};
 use chrono::NaiveDateTime;
 use egui::{Color32, CornerRadius, Stroke, Style, Visuals};
 use std::collections::HashMap;
@@ -199,8 +199,13 @@ pub fn urgency_color(theme: &Theme, state: &str) -> Color32 {
     }
 }
 
-pub fn category_badge_colors(theme: &Theme, category: &str, surface: Color32) -> (Color32, Color32) {
-    let base = hex(&category_color(category));
+pub fn category_badge_colors(
+    theme: &Theme,
+    category: &str,
+    surface: Color32,
+    cfg: &WorkflowConfig,
+) -> (Color32, Color32) {
+    let base = hex(&cfg.category_color(category));
     let fg = if theme.is_dark {
         lighter(base, 148)
     } else {
@@ -215,8 +220,9 @@ pub fn calendar_chip_colors(
     category: &str,
     surface: Color32,
     hovered: bool,
+    cfg: &WorkflowConfig,
 ) -> (Color32, Color32) {
-    let base = hex(&category_color(category));
+    let base = hex(&cfg.category_color(category));
     let fg = if theme.is_dark {
         lighter(base, 155)
     } else {

@@ -16,6 +16,7 @@ csv = "1.3"
 tray-icon = "0.19"
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 winreg = "0.52"
+winrt-notification = "0.5"
 windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",

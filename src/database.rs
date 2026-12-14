@@ -337,6 +337,26 @@ impl Database {
         Ok(())
     }
 
+    pub fn rename_category(&self, old_name: &str, new_name: &str) -> SqlResult<()> {
+        self.connection.execute(
+            "UPDATE deadlines SET category = ?1 WHERE category = ?2",
+            params![new_name, old_name],
+        )?;
+        Ok(())
+    }
+
+    pub fn advance_deadline(&self, deadline_id: i64, next_due: chrono::NaiveDateTime) -> SqlResult<()> {
+        self.connection.execute(
+            "UPDATE deadlines SET due_at = ?1 WHERE id = ?2",
+            params![format_iso_seconds(next_due), deadline_id],
+        )?;
+        self.connection.execute(
+            "DELETE FROM notifications_sent WHERE deadline_id = ?1",
+            params![deadline_id],
+        )?;
+        Ok(())
+    }
+
     pub fn set_completed(&self, deadline_id: i64, completed: bool) -> SqlResult<()> {
         let completed_at = if completed {
             Some(format_iso_seconds(now_local()))

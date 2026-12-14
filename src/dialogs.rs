@@ -1,7 +1,6 @@
 use crate::autostart;
 use crate::models::{
-    categories_list, get_workflow_config, now_local, Deadline, Note, Subtask, PRIORITIES,
-    RECURRENCES, VERSION,
+    now_local, Deadline, Note, Subtask, WorkflowConfig, PRIORITIES, RECURRENCES, VERSION,
 };
 use crate::theme::{blend_over, hex, Theme};
 use crate::widgets::{
@@ -41,6 +40,7 @@ pub struct EditorDialog {
     pub linked_note_id: Option<i64>,
     pub completed: bool,
     pub notes: Vec<Note>,
+    pub categories: Vec<(String, String)>,
     pub focus_title_first_frame: bool,
 }
 
@@ -55,9 +55,10 @@ impl EditorDialog {
         existing: Option<Deadline>,
         default_date: Option<NaiveDate>,
         notes: Vec<Note>,
+        cfg: &WorkflowConfig,
     ) -> Self {
         let now = now_local();
-        let cats = categories_list();
+        let cats = cfg.categories.clone();
         let first_cat = cats
             .first()
             .map(|(n, _)| n.clone())
@@ -88,6 +89,7 @@ impl EditorDialog {
                 linked_note_id: d.linked_note_id,
                 completed: d.completed,
                 notes,
+                categories: cats,
                 focus_title_first_frame: true,
             };
         }
@@ -119,6 +121,7 @@ impl EditorDialog {
             linked_note_id: None,
             completed: false,
             notes,
+            categories: cats,
             focus_title_first_frame: true,
         }
     }
@@ -296,7 +299,7 @@ impl EditorDialog {
                 }
 
                 // Category / Priority / Repeat
-                let cats = categories_list();
+                let cats = &self.categories;
                 let col_w = (ui.available_width() - 28.0) / 3.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 14.0;
@@ -306,7 +309,7 @@ impl EditorDialog {
                             .width(col_w)
                             .selected_text(&self.category)
                             .show_ui(ui, |ui| {
-                                for (name, color) in &cats {
+                                for (name, color) in cats {
                                     ui.horizontal(|ui| {
                                         let (r, _) =
                                             ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
@@ -846,6 +849,7 @@ pub struct SettingsValues {
     pub default_view: String,
     pub autostart: bool,
     pub categories: Vec<(String, String)>,
+    pub renamed_categories: Vec<(String, String)>,
     pub critical_hours: i64,
     pub soon_days: i64,
     pub window_days: i64,
@@ -862,6 +866,7 @@ pub struct SettingsDialog {
     pub default_view: String,
     pub startup_enabled: bool,
     pub categories: Vec<(String, String)>,
+    pub renamed_categories: Vec<(String, String)>,
     pub selected_cat_idx: Option<usize>,
     pub cat_edit_name: String,
     pub cat_edit_rgb: [u8; 3],
@@ -871,9 +876,8 @@ pub struct SettingsDialog {
 }
 
 impl SettingsDialog {
-    pub fn new(current_theme: &str, default_view: &str) -> Self {
-        let wf = get_workflow_config();
-        let categories = wf.categories;
+    pub fn new(current_theme: &str, default_view: &str, cfg: &WorkflowConfig) -> Self {
+        let categories = cfg.categories.clone();
         let (selected_cat_idx, cat_edit_name, cat_edit_rgb) =
             if let Some((name, col)) = categories.first() {
                 let c = hex(col);
@@ -886,12 +890,13 @@ impl SettingsDialog {
             default_view: default_view.to_string(),
             startup_enabled: autostart::is_enabled(),
             categories,
+            renamed_categories: Vec::new(),
             selected_cat_idx,
             cat_edit_name,
             cat_edit_rgb,
-            critical_hours: wf.critical_hours,
-            soon_days: wf.soon_days,
-            window_days: wf.window_days,
+            critical_hours: cfg.critical_hours,
+            soon_days: cfg.soon_days,
+            window_days: cfg.window_days,
         }
     }
 
@@ -1171,8 +1176,13 @@ impl SettingsDialog {
                                 {
                                     if let Some(idx) = self.selected_cat_idx {
                                         if idx < self.categories.len() {
+                                            let old_name = self.categories[idx].0.clone();
+                                            let new_name = self.cat_edit_name.trim().to_string();
+                                            if old_name != new_name {
+                                                self.renamed_categories.push((old_name, new_name.clone()));
+                                            }
                                             self.categories[idx] = (
-                                                self.cat_edit_name.trim().to_string(),
+                                                new_name,
                                                 format!(
                                                     "#{:02x}{:02x}{:02x}",
                                                     self.cat_edit_rgb[0],
@@ -1257,6 +1267,7 @@ impl SettingsDialog {
                                 default_view: self.default_view.clone(),
                                 autostart: self.startup_enabled,
                                 categories: self.categories.clone(),
+                                renamed_categories: self.renamed_categories.clone(),
                                 critical_hours: self.critical_hours,
                                 soon_days: self.soon_days,
                                 window_days: self.window_days,

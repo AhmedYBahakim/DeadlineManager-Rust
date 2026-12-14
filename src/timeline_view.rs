@@ -1,7 +1,7 @@
 use crate::models::{
     deadline_matches, diff_seconds, format_due, friendly_duration, group_for, now_local,
     progress_scale, remaining_compact, remaining_fraction, sort_key, urgency_state, Deadline,
-    GROUP_ORDER,
+    WorkflowConfig, GROUP_ORDER,
 };
 use crate::theme::{
     bar_gradient, blend_over, category_badge_colors, darker, deadline_color, deadline_palette,
@@ -25,6 +25,7 @@ pub enum TimelineAction {
     Edit(Deadline),
     Delete(Deadline),
     ToggleDone(Deadline),
+    AdvanceCycle(Deadline),
     OpenLinkedNote(i64),
     OpenSubtasks(Deadline),
 }
@@ -46,6 +47,7 @@ pub fn render_timeline(
     category_filter: &str,
     completed_expanded: &mut bool,
     theme: &Theme,
+    cfg: &WorkflowConfig,
 ) -> Option<TimelineAction> {
     let mut action: Option<TimelineAction> = None;
     let now = now_local();
@@ -72,7 +74,7 @@ pub fn render_timeline(
         .filter(|d| !d.completed)
         .cloned()
         .collect();
-    let scale = progress_scale(&all_uncompleted, now);
+    let scale = progress_scale(&all_uncompleted, now, cfg);
     let palette = deadline_palette(&all_uncompleted, theme, now);
 
     ScrollArea::vertical()
@@ -177,7 +179,7 @@ pub fn render_timeline(
                                     .and_then(|id| palette.get(&id).copied())
                                     .unwrap_or_else(|| deadline_color(d, theme, now));
                                 if let Some(act) =
-                                    render_deadline_card(ui, d, theme, now, scale, bar_col)
+                                    render_deadline_card(ui, d, theme, cfg, now, scale, bar_col)
                                 {
                                     action = Some(act);
                                 }
@@ -213,7 +215,7 @@ pub fn render_timeline(
                             for d in &completed {
                                 let bar_col = deadline_color(d, theme, now);
                                 if let Some(act) =
-                                    render_deadline_card(ui, d, theme, now, scale, bar_col)
+                                    render_deadline_card(ui, d, theme, cfg, now, scale, bar_col)
                                 {
                                     action = Some(act);
                                 }
@@ -258,12 +260,13 @@ fn render_deadline_card(
     ui: &mut Ui,
     deadline: &Deadline,
     theme: &Theme,
+    cfg: &WorkflowConfig,
     now: NaiveDateTime,
     scale: f64,
     bar_color: Color32,
 ) -> Option<TimelineAction> {
     let mut action: Option<TimelineAction> = None;
-    let state = urgency_state(deadline, now);
+    let state = urgency_state(deadline, now, cfg);
     let is_overdue = !deadline.completed && state == "overdue";
 
     let card_bg = if deadline.completed {
@@ -298,7 +301,8 @@ fn render_deadline_card(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
 
-                let (cat_bg, cat_fg) = category_badge_colors(theme, &deadline.category, card_bg);
+                let (cat_bg, cat_fg) =
+                    category_badge_colors(theme, &deadline.category, card_bg, cfg);
                 draw_pill_badge(ui, &deadline.category, cat_bg, cat_fg, 10.5);
 
                 if deadline.priority == "High" {
@@ -451,15 +455,19 @@ fn render_deadline_card(
 
                     if !deadline.completed {
                         if deadline.recurrence != "None" {
-                            ui.label(
-                                RichText::new(format!("\u{21bb} {}", deadline.recurrence))
-                                    .size(11.0)
-                                    .color(theme.text_muted),
+                            if card_action_button(
+                                ui,
+                                theme,
+                                &format!("\u{21bb} {}", deadline.recurrence),
                             )
                             .on_hover_text(format!(
-                                "Repeats {}",
+                                "Repeats {} \u{2014} click to advance to next cycle",
                                 deadline.recurrence.to_lowercase()
-                            ));
+                            ))
+                            .clicked()
+                            {
+                                action = Some(TimelineAction::AdvanceCycle(deadline.clone()));
+                            }
                         }
 
                         if !deadline.subtasks.is_empty() {

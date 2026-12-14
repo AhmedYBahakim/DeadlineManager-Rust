@@ -7,8 +7,7 @@ use crate::dialogs::{
     SubtaskDialog,
 };
 use crate::models::{
-    apply_custom_categories, categories_list, diff_seconds, next_occurrence, now_local,
-    set_urgency_thresholds, Deadline, APP_NAME,
+    diff_seconds, next_occurrence, now_local, Deadline, WorkflowConfig, APP_NAME,
 };
 use crate::notes_view::{render_notes, NotesState};
 use crate::settings::AppSettings;
@@ -52,6 +51,7 @@ impl ActiveTab {
 pub struct DeadlineManagerApp {
     db: Database,
     settings: AppSettings,
+    workflow: WorkflowConfig,
     theme: Theme,
     theme_dirty: bool,
     active_tab: ActiveTab,
@@ -67,7 +67,6 @@ pub struct DeadlineManagerApp {
     settings_dialog: Option<SettingsDialog>,
     confirm_delete_deadline: Option<Deadline>,
     warning_banner: Option<String>,
-    startup_enabled: bool,
     last_tick: Instant,
     last_tick_date: NaiveDate,
     force_quit: bool,
@@ -86,11 +85,12 @@ impl DeadlineManagerApp {
         settings: AppSettings,
         show_requested_flag: Arc<AtomicBool>,
     ) -> Self {
+        let mut workflow = WorkflowConfig::default();
         let custom_cats = settings.parsed_categories();
         if !custom_cats.is_empty() {
-            apply_custom_categories(custom_cats);
+            workflow.apply_custom_categories(custom_cats);
         }
-        set_urgency_thresholds(
+        workflow.set_urgency_thresholds(
             settings.critical_hours,
             settings.soon_days,
             settings.window_days,
@@ -114,17 +114,28 @@ impl DeadlineManagerApp {
         let tray = TrayController::new(cc.egui_ctx.clone());
 
         // Background watcher to wake the hidden Win32/eframe window when a second instance
-        // connects via SingleInstance while the primary window is hidden in the tray.
+        // connects via SingleInstance while the primary window is hidden in the tray,
+        // and to check due/1h/24h notifications every 30s even when UI repaints are paused.
         {
             let ctx_wake = cc.egui_ctx.clone();
             let flag_wake = Arc::clone(&show_requested_flag);
             let _ = std::thread::Builder::new()
                 .name("deadline-ipc-wake".to_string())
-                .spawn(move || loop {
-                    std::thread::sleep(Duration::from_millis(120));
-                    if flag_wake.load(Ordering::SeqCst) {
-                        wake_hidden_window();
-                        ctx_wake.request_repaint();
+                .spawn(move || {
+                    let mut ticks = 0u32;
+                    loop {
+                        std::thread::sleep(Duration::from_millis(150));
+                        if flag_wake.load(Ordering::SeqCst) {
+                            wake_hidden_window();
+                            ctx_wake.request_repaint();
+                        }
+                        ticks += 1;
+                        if ticks >= 200 {
+                            ticks = 0;
+                            if let Ok(bg_db) = Database::open(None) {
+                                check_notifications_db(&bg_db, &bg_db.all_deadlines());
+                            }
+                        }
                     }
                 });
         }
@@ -137,6 +148,7 @@ impl DeadlineManagerApp {
         Self {
             db,
             settings,
+            workflow,
             theme,
             theme_dirty: false,
             active_tab,
@@ -152,7 +164,6 @@ impl DeadlineManagerApp {
             settings_dialog: None,
             confirm_delete_deadline: None,
             warning_banner: None,
-            startup_enabled: autostart::is_enabled(),
             last_tick: Instant::now(),
             last_tick_date: now_local().date(),
             force_quit: false,
@@ -195,12 +206,12 @@ impl DeadlineManagerApp {
             }
         });
         let notes = self.db.all_notes();
-        self.editor_dialog = Some(EditorDialog::new(None, date, notes));
+        self.editor_dialog = Some(EditorDialog::new(None, date, notes, &self.workflow));
     }
 
     fn open_edit_deadline(&mut self, deadline: Deadline) {
         let notes = self.db.all_notes();
-        self.editor_dialog = Some(EditorDialog::new(Some(deadline), None, notes));
+        self.editor_dialog = Some(EditorDialog::new(Some(deadline), None, notes, &self.workflow));
     }
 
     fn toggle_deadline_completed(&mut self, deadline: Deadline) {
@@ -290,6 +301,7 @@ impl DeadlineManagerApp {
             self.settings_dialog = Some(SettingsDialog::new(
                 self.theme.name,
                 &self.settings.default_view,
+                &self.workflow,
             ));
         }
         if let Some(t) = switch_tab {
@@ -317,37 +329,7 @@ impl DeadlineManagerApp {
         if self.tray.is_none() {
             return;
         }
-        let now = now_local();
-        for d in &self.deadlines_cache {
-            if d.completed {
-                continue;
-            }
-            let Some(id) = d.id else {
-                continue;
-            };
-            let secs = diff_seconds(d.due_at, now);
-            let kind = if secs <= 0.0 {
-                Some("due")
-            } else if secs <= 3600.0 {
-                Some("1h")
-            } else if secs <= 24.0 * 3600.0 {
-                Some("24h")
-            } else {
-                None
-            };
-
-            if let Some(k) = kind {
-                if !self.db.has_notified(id, k) {
-                    self.db.mark_notified(id, k);
-                    let msg = match k {
-                        "due" => "Due now!",
-                        "1h" => "Due in < 1 hour",
-                        _ => "Due in < 24 hours",
-                    };
-                    show_balloon_notification(&d.title, msg);
-                }
-            }
-        }
+        check_notifications_db(&self.db, &self.deadlines_cache);
     }
 
     fn show_from_tray(&mut self, ctx: &egui::Context) {
@@ -506,6 +488,7 @@ impl DeadlineManagerApp {
                             self.settings_dialog = Some(SettingsDialog::new(
                                 self.theme.name,
                                 &self.settings.default_view,
+                                &self.workflow,
                             ));
                         }
 
@@ -518,7 +501,7 @@ impl DeadlineManagerApp {
                         }
 
                         // Category filter combo
-                        let cats = categories_list();
+                        let cats = &self.workflow.categories;
                         ComboBox::from_id_salt("header_category_filter")
                             .width(150.0)
                             .selected_text(&self.category_filter)
@@ -528,7 +511,7 @@ impl DeadlineManagerApp {
                                     "All categories".to_string(),
                                     "All categories",
                                 );
-                                for (name, _) in &cats {
+                                for (name, _) in cats {
                                     ui.selectable_value(
                                         &mut self.category_filter,
                                         name.clone(),
@@ -650,37 +633,9 @@ impl DeadlineManagerApp {
                             }
                         });
 
-                    // Right side: Status summary + Start with Windows toggle
+                    // Right side: Status summary
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-
                         self.render_status_summary(ui);
-
-                        let startup_tip = if self.startup_enabled {
-                            "Deadline Manager opens when you sign in to Windows. Click to turn this off."
-                        } else {
-                            "Click to open Deadline Manager automatically when you sign in to Windows."
-                        };
-                        if toggle_pill_button(
-                            ui,
-                            &self.theme,
-                            "Start with Windows",
-                            self.startup_enabled,
-                            self.theme.accent,
-                        )
-                        .on_hover_text(startup_tip)
-                        .clicked()
-                        {
-                            let wanted = !self.startup_enabled;
-                            if autostart::set_enabled(wanted) {
-                                self.startup_enabled = autostart::is_enabled();
-                            } else {
-                                self.startup_enabled = autostart::is_enabled();
-                                self.warning_banner = Some(
-                                    "Windows did not accept the startup change. You can still launch the app manually.".to_string(),
-                                );
-                            }
-                        }
                     });
                 });
             });
@@ -793,7 +748,13 @@ impl DeadlineManagerApp {
                             "Windows did not accept the startup change. You can still launch the app manually.".to_string(),
                         );
                     }
-                    self.startup_enabled = autostart::is_enabled();
+
+                    for (old_name, new_name) in &values.renamed_categories {
+                        let _ = self.db.rename_category(old_name, new_name);
+                        if self.category_filter == *old_name {
+                            self.category_filter = new_name.clone();
+                        }
+                    }
 
                     self.settings.default_view = values.default_view;
                     let new_theme = get_theme(&values.theme);
@@ -804,21 +765,26 @@ impl DeadlineManagerApp {
                     }
 
                     if !values.categories.is_empty() {
-                        apply_custom_categories(values.categories);
-                        let cats = categories_list();
-                        self.settings.categories_raw = cats
+                        self.workflow.apply_custom_categories(values.categories);
+                        self.settings.categories_raw = self
+                            .workflow
+                            .categories
                             .iter()
                             .map(|(k, v)| format!("{}: {}", k, v))
                             .collect::<Vec<_>>()
                             .join("\n");
                         if self.category_filter != "All categories"
-                            && !cats.iter().any(|(n, _)| n == &self.category_filter)
+                            && !self
+                                .workflow
+                                .categories
+                                .iter()
+                                .any(|(n, _)| n == &self.category_filter)
                         {
                             self.category_filter = "All categories".to_string();
                         }
                     }
 
-                    set_urgency_thresholds(
+                    self.workflow.set_urgency_thresholds(
                         values.critical_hours,
                         values.soon_days,
                         values.window_days,
@@ -930,8 +896,9 @@ impl DeadlineManagerApp {
 
 impl eframe::App for DeadlineManagerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Keep background timers, tray menu clicks, and 30-second countdown refreshes responsive even while hidden
-        ctx.request_repaint_after(Duration::from_millis(500));
+        if !self.hidden_to_tray {
+            ctx.request_repaint_after(Duration::from_secs(15));
+        }
 
         if self.theme_dirty {
             apply_egui_theme(ctx, &self.theme);
@@ -966,6 +933,7 @@ impl eframe::App for DeadlineManagerApp {
                         &self.category_filter,
                         &mut self.completed_expanded,
                         &self.theme,
+                        &self.workflow,
                     ) {
                         match act {
                             TimelineAction::NewDeadline => self.open_new_deadline(None),
@@ -976,6 +944,14 @@ impl eframe::App for DeadlineManagerApp {
                             TimelineAction::Edit(d) => self.open_edit_deadline(d),
                             TimelineAction::Delete(d) => self.confirm_delete_deadline = Some(d),
                             TimelineAction::ToggleDone(d) => self.toggle_deadline_completed(d),
+                            TimelineAction::AdvanceCycle(d) => {
+                                if let (Some(id), Some(next_due)) =
+                                    (d.id, next_occurrence(d.due_at, &d.recurrence))
+                                {
+                                    let _ = self.db.advance_deadline(id, next_due);
+                                    self.refresh_all();
+                                }
+                            }
                             TimelineAction::OpenLinkedNote(nid) => self.open_linked_note(nid),
                             TimelineAction::OpenSubtasks(d) => {
                                 self.subtask_dialog = Some(SubtaskDialog::new(d));
@@ -991,6 +967,7 @@ impl eframe::App for DeadlineManagerApp {
                         &self.search_query,
                         &self.category_filter,
                         &self.theme,
+                        &self.workflow,
                     ) {
                         match act {
                             CalendarAction::AddOnDate(day) => self.open_new_deadline(Some(day)),
@@ -1011,6 +988,40 @@ impl eframe::App for DeadlineManagerApp {
             });
 
         self.render_modals(ctx);
+    }
+}
+
+fn check_notifications_db(db: &Database, items: &[Deadline]) {
+    let now = now_local();
+    for d in items {
+        if d.completed {
+            continue;
+        }
+        let Some(id) = d.id else {
+            continue;
+        };
+        let secs = diff_seconds(d.due_at, now);
+        let kind = if secs <= 0.0 {
+            Some("due")
+        } else if secs <= 3600.0 {
+            Some("1h")
+        } else if secs <= 24.0 * 3600.0 {
+            Some("24h")
+        } else {
+            None
+        };
+
+        if let Some(k) = kind {
+            if !db.has_notified(id, k) {
+                db.mark_notified(id, k);
+                let msg = match k {
+                    "due" => "Due now!",
+                    "1h" => "Due in < 1 hour",
+                    _ => "Due in < 24 hours",
+                };
+                show_balloon_notification(&d.title, msg);
+            }
+        }
     }
 }
 

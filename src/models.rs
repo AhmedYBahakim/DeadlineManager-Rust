@@ -1,13 +1,20 @@
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
-use std::sync::RwLock;
 
 pub const APP_NAME: &str = "Deadline Manager";
 pub const APP_ID: &str = "DeadlineManager.App";
 pub const VERSION: &str = "1.0.0";
 
 pub const PRIORITIES: &[&str] = &["Low", "Normal", "High"];
-pub const RECURRENCES: &[&str] = &["None", "Daily", "Weekly", "Biweekly", "Monthly"];
+pub const RECURRENCES: &[&str] = &[
+    "None",
+    "Daily",
+    "Weekly",
+    "Biweekly",
+    "Monthly",
+    "Quarterly",
+    "Yearly",
+];
 pub const GROUP_ORDER: &[&str] = &["Overdue", "Today", "Tomorrow", "This week", "Later"];
 
 #[derive(Debug, Clone)]
@@ -29,6 +36,30 @@ impl Default for WorkflowConfig {
     }
 }
 
+impl WorkflowConfig {
+    pub fn apply_custom_categories(&mut self, mapping: Vec<(String, String)>) {
+        if mapping.is_empty() {
+            self.categories = default_categories();
+        } else {
+            self.categories = mapping;
+        }
+    }
+
+    pub fn set_urgency_thresholds(&mut self, critical_hours: i64, soon_days: i64, window_days: i64) {
+        self.critical_hours = critical_hours.max(1);
+        self.soon_days = soon_days.max(1);
+        self.window_days = window_days.max(1);
+    }
+
+    pub fn category_color(&self, category: &str) -> String {
+        self.categories
+            .iter()
+            .find(|(name, _)| name == category)
+            .map(|(_, col)| col.clone())
+            .unwrap_or_else(|| "#7b8794".to_string())
+    }
+}
+
 pub fn default_categories() -> Vec<(String, String)> {
     vec![
         ("Assignment".to_string(), "#4c82f7".to_string()),
@@ -38,46 +69,6 @@ pub fn default_categories() -> Vec<(String, String)> {
         ("Subscription".to_string(), "#f59e0b".to_string()),
         ("Other".to_string(), "#7b8794".to_string()),
     ]
-}
-
-static WORKFLOW_CONFIG: RwLock<Option<WorkflowConfig>> = RwLock::new(None);
-
-pub fn get_workflow_config() -> WorkflowConfig {
-    let guard = WORKFLOW_CONFIG.read().unwrap();
-    guard.clone().unwrap_or_default()
-}
-
-pub fn apply_custom_categories(mapping: Vec<(String, String)>) {
-    let mut guard = WORKFLOW_CONFIG.write().unwrap();
-    let mut cfg = guard.take().unwrap_or_default();
-    if mapping.is_empty() {
-        cfg.categories = default_categories();
-    } else {
-        cfg.categories = mapping;
-    }
-    *guard = Some(cfg);
-}
-
-pub fn set_urgency_thresholds(critical_hours: i64, soon_days: i64, window_days: i64) {
-    let mut guard = WORKFLOW_CONFIG.write().unwrap();
-    let mut cfg = guard.take().unwrap_or_default();
-    cfg.critical_hours = critical_hours.max(1);
-    cfg.soon_days = soon_days.max(1);
-    cfg.window_days = window_days.max(1);
-    *guard = Some(cfg);
-}
-
-pub fn category_color(category: &str) -> String {
-    let cfg = get_workflow_config();
-    cfg.categories
-        .iter()
-        .find(|(name, _)| name == category)
-        .map(|(_, col)| col.clone())
-        .unwrap_or_else(|| "#7b8794".to_string())
-}
-
-pub fn categories_list() -> Vec<(String, String)> {
-    get_workflow_config().categories
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,8 +294,7 @@ pub fn remaining_long(deadline: &Deadline, now: NaiveDateTime) -> String {
     }
 }
 
-pub fn urgency_state(deadline: &Deadline, now: NaiveDateTime) -> &'static str {
-    let cfg = get_workflow_config();
+pub fn urgency_state(deadline: &Deadline, now: NaiveDateTime, cfg: &WorkflowConfig) -> &'static str {
     let seconds = diff_seconds(deadline.due_at, now);
     if seconds <= 0.0 {
         "overdue"
@@ -339,8 +329,7 @@ pub fn remaining_seconds(deadline: &Deadline, now: NaiveDateTime) -> f64 {
     diff_seconds(deadline.due_at, now).max(0.0)
 }
 
-pub fn progress_scale(deadlines: &[Deadline], now: NaiveDateTime) -> f64 {
-    let cfg = get_workflow_config();
+pub fn progress_scale(deadlines: &[Deadline], now: NaiveDateTime, cfg: &WorkflowConfig) -> f64 {
     let farthest = deadlines
         .iter()
         .map(|d| remaining_seconds(d, now))
@@ -394,23 +383,24 @@ pub fn days_in_month(year: i32, month: u32) -> u32 {
     (next_month.unwrap() - this_month).num_days() as u32
 }
 
+fn add_months(due_at: NaiveDateTime, months: u32) -> Option<NaiveDateTime> {
+    let total_months = (due_at.year() * 12) + (due_at.month() as i32 - 1) + months as i32;
+    let year = total_months.div_euclid(12);
+    let month = (total_months.rem_euclid(12) + 1) as u32;
+    let last_day = days_in_month(year, month);
+    let day = due_at.day().min(last_day);
+    let date = NaiveDate::from_ymd_opt(year, month, day)?;
+    Some(NaiveDateTime::new(date, due_at.time()))
+}
+
 pub fn next_occurrence(due_at: NaiveDateTime, recurrence: &str) -> Option<NaiveDateTime> {
     match recurrence {
         "Daily" => Some(due_at + Duration::days(1)),
         "Weekly" => Some(due_at + Duration::weeks(1)),
         "Biweekly" => Some(due_at + Duration::weeks(2)),
-        "Monthly" => {
-            let year = due_at.year() + if due_at.month() == 12 { 1 } else { 0 };
-            let month = if due_at.month() == 12 {
-                1
-            } else {
-                due_at.month() + 1
-            };
-            let last_day = days_in_month(year, month);
-            let day = due_at.day().min(last_day);
-            let date = NaiveDate::from_ymd_opt(year, month, day)?;
-            Some(NaiveDateTime::new(date, due_at.time()))
-        }
+        "Monthly" => add_months(due_at, 1),
+        "Quarterly" => add_months(due_at, 3),
+        "Yearly" => add_months(due_at, 12),
         _ => None,
     }
 }
@@ -450,7 +440,7 @@ mod tests {
 
     #[test]
     fn test_urgency_state() {
-        set_urgency_thresholds(24, 3, 7);
+        let cfg = WorkflowConfig::default();
         let now = NaiveDate::from_ymd_opt(2026, 6, 1)
             .unwrap()
             .and_hms_opt(12, 0, 0)
@@ -458,28 +448,32 @@ mod tests {
         assert_eq!(
             urgency_state(
                 &make_deadline("T", "", "Assignment", "Normal", now - Duration::hours(1), 1),
-                now
+                now,
+                &cfg
             ),
             "overdue"
         );
         assert_eq!(
             urgency_state(
                 &make_deadline("T", "", "Assignment", "Normal", now + Duration::hours(5), 1),
-                now
+                now,
+                &cfg
             ),
             "critical"
         );
         assert_eq!(
             urgency_state(
                 &make_deadline("T", "", "Assignment", "Normal", now + Duration::days(2), 1),
-                now
+                now,
+                &cfg
             ),
             "soon"
         );
         assert_eq!(
             urgency_state(
                 &make_deadline("T", "", "Assignment", "Normal", now + Duration::days(10), 1),
-                now
+                now,
+                &cfg
             ),
             "calm"
         );
@@ -571,7 +565,8 @@ mod tests {
         items.sort_by_key(sort_key);
         let prios: Vec<&str> = items.iter().map(|d| d.priority.as_str()).collect();
         assert_eq!(prios, vec!["High", "Normal", "Low"]);
-        assert!(progress_scale(&[d_low], now) > 0.0);
+        let cfg = WorkflowConfig::default();
+        assert!(progress_scale(&[d_low], now, &cfg) > 0.0);
     }
 
     #[test]
@@ -588,5 +583,9 @@ mod tests {
 
         let feb = next_occurrence(now, "Monthly").unwrap();
         assert_eq!(feb.date(), NaiveDate::from_ymd_opt(2026, 2, 28).unwrap());
+        let qtr = next_occurrence(now, "Quarterly").unwrap();
+        assert_eq!(qtr.date(), NaiveDate::from_ymd_opt(2026, 4, 30).unwrap());
+        let yr = next_occurrence(now, "Yearly").unwrap();
+        assert_eq!(yr.date(), NaiveDate::from_ymd_opt(2027, 1, 31).unwrap());
     }
 }

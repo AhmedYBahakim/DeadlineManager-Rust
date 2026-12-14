@@ -298,6 +298,12 @@ pub fn render_notes(
                             ui.add_space(6.0);
 
                             let mut select_note: Option<Note> = None;
+                            let mut drag_move: Option<(i64, i64)> = None;
+                            let dragged_id = ui
+                                .ctx()
+                                .data(|d| d.get_temp::<Option<i64>>(egui::Id::new("notes_drag_id")))
+                                .flatten();
+
                             ScrollArea::vertical()
                                 .id_salt("notes_list_scroll")
                                 .auto_shrink([false, false])
@@ -316,13 +322,37 @@ pub fn render_notes(
                                         let item_w = ui.available_width();
                                         let (rect, resp) = ui.allocate_exact_size(
                                             vec2(item_w, 34.0),
-                                            Sense::click(),
+                                            Sense::click_and_drag(),
                                         );
                                         let hovered = resp.hovered();
                                         if hovered {
                                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                         }
-                                        let (bg, border_col) = if is_selected {
+                                        if resp.drag_started() {
+                                            if let Some(nid) = note.id {
+                                                ui.ctx().data_mut(|d| {
+                                                    d.insert_temp(
+                                                        egui::Id::new("notes_drag_id"),
+                                                        Some(nid),
+                                                    )
+                                                });
+                                            }
+                                        }
+                                        let is_drop_target = dragged_id.is_some()
+                                            && dragged_id != note.id
+                                            && hovered;
+                                        if is_drop_target && ui.input(|i| i.pointer.any_released()) {
+                                            if let (Some(src), Some(dst)) = (dragged_id, note.id) {
+                                                drag_move = Some((src, dst));
+                                            }
+                                        }
+
+                                        let (bg, border_col) = if is_drop_target {
+                                            (
+                                                blend_over(theme.surface, theme.accent, 0.22),
+                                                theme.accent,
+                                            )
+                                        } else if is_selected {
                                             (
                                                 blend_over(theme.surface, theme.accent, 0.13),
                                                 theme.accent,
@@ -350,7 +380,7 @@ pub fn render_notes(
                                             theme.text,
                                         );
                                         let tip = format!(
-                                            "{}{}",
+                                            "{}{} (drag to reorder)",
                                             if note.pinned {
                                                 "Pinned note  \u{00b7}  "
                                             } else {
@@ -364,7 +394,27 @@ pub fn render_notes(
                                     }
                                 });
 
-                            if let Some(chosen) = select_note {
+                            if ui.input(|i| i.pointer.any_released()) && dragged_id.is_some() {
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(egui::Id::new("notes_drag_id"), None::<i64>)
+                                });
+                            }
+
+                            if let Some((src_id, dst_id)) = drag_move {
+                                state.flush(db);
+                                let mut all = db.all_notes();
+                                if let (Some(s_idx), Some(d_idx)) = (
+                                    all.iter().position(|n| n.id == Some(src_id)),
+                                    all.iter().position(|n| n.id == Some(dst_id)),
+                                ) {
+                                    if all[s_idx].pinned == all[d_idx].pinned {
+                                        let moved = all.remove(s_idx);
+                                        all.insert(d_idx, moved);
+                                        let _ = db.reorder_notes(&all);
+                                        state.reload(db, search_query, Some(src_id));
+                                    }
+                                }
+                            } else if let Some(chosen) = select_note {
                                 state.flush(db);
                                 state.load_note(chosen);
                             }
@@ -439,6 +489,61 @@ pub fn render_notes(
                                                     &mut state.md_cache,
                                                     &state.body_buf,
                                                 );
+
+                                                // Interactive checklist toggles for `- [ ]` / `- [x]` lines
+                                                let mut toggle_line: Option<usize> = None;
+                                                let tasks: Vec<(usize, bool, String)> = state
+                                                    .body_buf
+                                                    .lines()
+                                                    .enumerate()
+                                                    .filter_map(|(idx, line)| {
+                                                        let t = line.trim_start();
+                                                        if let Some(rest) = t.strip_prefix("- [ ] ") {
+                                                            Some((idx, false, rest.to_string()))
+                                                        } else if let Some(rest) = t
+                                                            .strip_prefix("- [x] ")
+                                                            .or_else(|| t.strip_prefix("- [X] "))
+                                                        {
+                                                            Some((idx, true, rest.to_string()))
+                                                        } else {
+                                                            None
+                                                        }
+                                                    })
+                                                    .collect();
+                                                if !tasks.is_empty() {
+                                                    ui.add_space(10.0);
+                                                    ui.separator();
+                                                    ui.label(
+                                                        RichText::new("Checklist")
+                                                            .size(11.5)
+                                                            .strong()
+                                                            .color(theme.text_muted),
+                                                    );
+                                                    for (idx, mut checked, label) in tasks {
+                                                        if ui.checkbox(&mut checked, label).changed() {
+                                                            toggle_line = Some(idx);
+                                                        }
+                                                    }
+                                                }
+                                                if let Some(line_idx) = toggle_line {
+                                                    let mut lines: Vec<String> = state
+                                                        .body_buf
+                                                        .lines()
+                                                        .map(|l| l.to_string())
+                                                        .collect();
+                                                    if let Some(line) = lines.get_mut(line_idx) {
+                                                        if line.contains("- [ ] ") {
+                                                            *line = line.replacen("- [ ] ", "- [x] ", 1);
+                                                        } else if line.contains("- [x] ") {
+                                                            *line = line.replacen("- [x] ", "- [ ] ", 1);
+                                                        } else if line.contains("- [X] ") {
+                                                            *line = line.replacen("- [X] ", "- [ ] ", 1);
+                                                        }
+                                                        state.body_buf = lines.join("\n");
+                                                        state.dirty = true;
+                                                        state.last_edit = Some(Instant::now());
+                                                    }
+                                                }
                                             } else {
                                                 ui.add_enabled_ui(has_note, |ui| {
                                                     let body_resp = ui.add_sized(
@@ -468,12 +573,16 @@ pub fn render_notes(
 
                             // Footer row
                             ui.horizontal(|ui| {
-                                let status_str = if !has_note {
-                                    "No notes yet"
-                                } else if state.dirty {
-                                    "Editing\u{2026}"
+                                let status_str = if let Some(ref note) = state.current_note {
+                                    let words = state.body_buf.split_whitespace().count();
+                                    let stamp = note.updated_at.format("%b %d, %H:%M");
+                                    let prefix = if state.dirty { "Editing\u{2026}" } else { "Saved" };
+                                    format!(
+                                        "{}  \u{00b7}  Updated {}  \u{00b7}  {} words",
+                                        prefix, stamp, words
+                                    )
                                 } else {
-                                    "Saved"
+                                    "No notes yet".to_string()
                                 };
                                 ui.label(
                                     RichText::new(status_str)

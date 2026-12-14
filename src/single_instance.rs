@@ -31,23 +31,6 @@ fn lock_file_path(name: &str) -> PathBuf {
     env::temp_dir().join(format!("{}.port", name))
 }
 
-/// Returns `true` if a running Qt/Python instance accepted a `show` command over its Windows named pipe.
-#[cfg(target_os = "windows")]
-fn try_notify_named_pipe(name: &str) -> bool {
-    let pipe_path = format!(r"\\.\pipe\{}", name);
-    if let Ok(mut file) = fs::OpenOptions::new().write(true).open(&pipe_path) {
-        let _ = file.write_all(b"show");
-        let _ = file.flush();
-        return true;
-    }
-    false
-}
-
-#[cfg(not(target_os = "windows"))]
-fn try_notify_named_pipe(_name: &str) -> bool {
-    false
-}
-
 fn try_notify_tcp(name: &str) -> bool {
     let path = lock_file_path(name);
     let Ok(contents) = fs::read_to_string(&path) else {
@@ -102,7 +85,7 @@ impl SingleInstance {
     pub fn acquire(&mut self, wait_seconds: f64) -> bool {
         let deadline = Instant::now() + Duration::from_secs_f64(wait_seconds.max(0.0));
         loop {
-            if try_notify_tcp(&self.name) || try_notify_named_pipe(&self.name) {
+            if try_notify_tcp(&self.name) {
                 self.is_primary = false;
                 return false;
             }
