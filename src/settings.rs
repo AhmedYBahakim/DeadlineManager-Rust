@@ -22,7 +22,7 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: "Light".to_string(),
+            theme: "Dark".to_string(),
             default_view: "Timeline".to_string(),
             categories_raw: String::new(),
             critical_hours: 24,
