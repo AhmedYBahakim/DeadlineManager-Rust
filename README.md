@@ -3,6 +3,7 @@
 A native Rust desktop build of **Deadline Manager** with three linked dashboards:
 
 - **Timeline**: hierarchical deadline bars (`Overdue` -> `Today` -> `Tomorrow` -> `This week` -> `Later`), each with a live countdown and a thick remaining-time pill gradient bar on a logarithmic cold-to-hot color spectrum.
+- **Startup with Windows**: program startup per user sign-in on timeline, calendar, or notes page configurable in settings. 
 - **Calendar**: a 6x7 month grid with color-coded deadline chips, a resizable day detail panel, and quick add/edit/delete/toggle actions.
 - **Notes**: a notepad with a searchable note list, an auto-saving editor, Markdown preview, pinning, and group-aware up/down reordering.
 
