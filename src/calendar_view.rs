@@ -1,7 +1,7 @@
 use crate::models::{
     deadline_matches, format_clock, format_due, now_local, Deadline, WorkflowConfig,
 };
-use crate::theme::{blend_over, calendar_chip_colors, hex, Theme};
+use crate::theme::{blend_over, calendar_chip_colors, hex, with_alpha, Theme};
 use crate::widgets::{
     card_action_button, danger_action_button, elide_text, make_splitter, primary_button,
 };
@@ -184,35 +184,30 @@ pub fn render_calendar(
 
                     ui.add_space(4.0);
 
-                    ScrollArea::vertical()
-                        .id_salt("calendar_grid_scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let avail_h = ui.available_height();
-                            let row_h = ((avail_h - spacing * 5.0) / 6.0).max(80.0);
-                            let weeks = state.calendar_weeks();
-                            ui.spacing_mut().item_spacing.y = spacing;
+                    let avail_h = ui.available_height();
+                    let row_h = ((avail_h - spacing * 5.0) / 6.0).max(54.0);
+                    let weeks = state.calendar_weeks();
+                    ui.spacing_mut().item_spacing.y = spacing;
 
-                            for week in weeks {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = spacing;
-                                    for day in week {
-                                        if let Some(cell_act) = render_day_cell(
-                                            ui,
-                                            state,
-                                            day,
-                                            today,
-                                            vec2(col_w, row_h),
-                                            by_day.get(&day).map(|v| v.as_slice()).unwrap_or(&[]),
-                                            theme,
-                                            cfg,
-                                        ) {
-                                            *action = Some(cell_act);
-                                        }
-                                    }
-                                });
+                    for week in weeks {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = spacing;
+                            for day in week {
+                                if let Some(cell_act) = render_day_cell(
+                                    ui,
+                                    state,
+                                    day,
+                                    today,
+                                    vec2(col_w, row_h),
+                                    by_day.get(&day).map(|v| v.as_slice()).unwrap_or(&[]),
+                                    theme,
+                                    cfg,
+                                ) {
+                                    *action = Some(cell_act);
+                                }
                             }
                         });
+                    }
                 },
                 |ui, (state, action)| {
                     // Right: Day detail side panel
@@ -391,7 +386,7 @@ fn render_day_cell(
     );
 
     let mut chip_clicked = false;
-    if !outside && !items.is_empty() {
+    if !items.is_empty() {
         let chip_x = rect.left() + 6.0;
         let chip_w = (rect.width() - 12.0).max(16.0);
         let mut y = rect.top() + 26.0;
@@ -413,7 +408,13 @@ fn render_day_cell(
             } else {
                 deadline.category.as_str()
             };
-            let (c_bg, c_fg) = calendar_chip_colors(theme, cat_for_color, bg, hovered, cfg);
+            let chip_surface = if outside { theme.bg } else { bg };
+            let (mut c_bg, mut c_fg) =
+                calendar_chip_colors(theme, cat_for_color, chip_surface, hovered, cfg);
+            if outside && !hovered {
+                c_bg = with_alpha(c_bg, 0.45);
+                c_fg = with_alpha(c_fg, 0.55);
+            }
             ui.painter()
                 .rect_filled(chip_rect, CornerRadius::same(4), c_bg);
 
@@ -435,6 +436,8 @@ fn render_day_cell(
             let chip_resp = chip_resp.on_hover_text(tip);
             if chip_resp.clicked() {
                 chip_clicked = true;
+                state.year = day.year();
+                state.month = day.month();
                 state.selected = day;
                 action = Some(CalendarAction::Edit(deadline.clone()));
             }
@@ -443,12 +446,17 @@ fn render_day_cell(
 
         if items.len() > 3 && y + 13.0 <= rect.bottom() - 2.0 {
             let more_text = format!("+{} more", items.len() - 3);
+            let more_col = if outside {
+                with_alpha(theme.text_muted, 0.55)
+            } else {
+                theme.text_muted
+            };
             ui.painter().text(
                 egui::pos2(chip_x + 3.0, y + 6.0),
                 Align2::LEFT_CENTER,
                 more_text,
                 FontId::proportional(10.0),
-                theme.text_muted,
+                more_col,
             );
         }
     }
