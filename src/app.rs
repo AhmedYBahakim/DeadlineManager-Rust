@@ -103,6 +103,7 @@ impl DeadlineManagerApp {
         create_rolling_backup_async(db.path.clone(), 5);
         autostart::sync();
 
+        auto_advance_recurring(&db);
         let active_tab = ActiveTab::from_name(&settings.default_view);
         let deadlines_cache = db.all_deadlines();
         let notes_state = if active_tab == ActiveTab::Notes {
@@ -317,6 +318,7 @@ impl DeadlineManagerApp {
 
     fn tick_periodic(&mut self) {
         let now = now_local();
+        auto_advance_recurring(&self.db);
         self.deadlines_cache = self.db.all_deadlines();
         let today = now.date();
         if today != self.last_tick_date {
@@ -457,6 +459,7 @@ impl DeadlineManagerApp {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
+                        ui.spacing_mut().interact_size.y = 32.0;
 
                         // Settings gear button
                         let gear_tex = if self.theme.is_dark {
@@ -944,14 +947,6 @@ impl eframe::App for DeadlineManagerApp {
                             TimelineAction::Edit(d) => self.open_edit_deadline(d),
                             TimelineAction::Delete(d) => self.confirm_delete_deadline = Some(d),
                             TimelineAction::ToggleDone(d) => self.toggle_deadline_completed(d),
-                            TimelineAction::AdvanceCycle(d) => {
-                                if let (Some(id), Some(next_due)) =
-                                    (d.id, next_occurrence(d.due_at, &d.recurrence))
-                                {
-                                    let _ = self.db.advance_deadline(id, next_due);
-                                    self.refresh_all();
-                                }
-                            }
                             TimelineAction::OpenLinkedNote(nid) => self.open_linked_note(nid),
                             TimelineAction::OpenSubtasks(d) => {
                                 self.subtask_dialog = Some(SubtaskDialog::new(d));
@@ -980,14 +975,47 @@ impl eframe::App for DeadlineManagerApp {
                 ActiveTab::Notes => {
                     let theme_copy = self.theme;
                     let query_copy = self.search_query.clone();
+                    let deadlines_copy = self.deadlines_cache.clone();
                     let _ = self.ensure_notes();
                     if let Some(ref mut notes_state) = self.notes_state {
-                        render_notes(ui, notes_state, &self.db, &query_copy, &theme_copy);
+                        render_notes(
+                            ui,
+                            notes_state,
+                            &self.db,
+                            &deadlines_copy,
+                            &query_copy,
+                            &theme_copy,
+                        );
                     }
                 }
             });
 
         self.render_modals(ctx);
+    }
+}
+
+fn auto_advance_recurring(db: &Database) {
+    let now = now_local();
+    for d in db.all_deadlines() {
+        if d.completed || d.recurrence == "None" || d.due_at > now {
+            continue;
+        }
+        let Some(id) = d.id else {
+            continue;
+        };
+        let mut next_due = d.due_at;
+        let mut steps = 0;
+        while next_due <= now && steps < 500 {
+            if let Some(n) = next_occurrence(next_due, &d.recurrence) {
+                next_due = n;
+                steps += 1;
+            } else {
+                break;
+            }
+        }
+        if next_due > d.due_at {
+            let _ = db.advance_deadline(id, next_due);
+        }
     }
 }
 

@@ -12,7 +12,9 @@ pub const RECURRENCES: &[&str] = &[
     "Weekly",
     "Biweekly",
     "Monthly",
+    "Bi-monthly",
     "Quarterly",
+    "Bi-annually",
     "Yearly",
 ];
 pub const GROUP_ORDER: &[&str] = &["Overdue", "Today", "Tomorrow", "This week", "Later"];
@@ -399,7 +401,9 @@ pub fn next_occurrence(due_at: NaiveDateTime, recurrence: &str) -> Option<NaiveD
         "Weekly" => Some(due_at + Duration::weeks(1)),
         "Biweekly" => Some(due_at + Duration::weeks(2)),
         "Monthly" => add_months(due_at, 1),
+        "Bi-monthly" => add_months(due_at, 2),
         "Quarterly" => add_months(due_at, 3),
+        "Bi-annually" => add_months(due_at, 6),
         "Yearly" => add_months(due_at, 12),
         _ => None,
     }

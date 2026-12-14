@@ -25,7 +25,6 @@ pub enum TimelineAction {
     Edit(Deadline),
     Delete(Deadline),
     ToggleDone(Deadline),
-    AdvanceCycle(Deadline),
     OpenLinkedNote(i64),
     OpenSubtasks(Deadline),
 }
@@ -455,19 +454,15 @@ fn render_deadline_card(
 
                     if !deadline.completed {
                         if deadline.recurrence != "None" {
-                            if card_action_button(
-                                ui,
-                                theme,
-                                &format!("\u{21bb} {}", deadline.recurrence),
+                            ui.label(
+                                RichText::new(format!("\u{21bb} {}", deadline.recurrence))
+                                    .size(11.0)
+                                    .color(theme.text_muted),
                             )
                             .on_hover_text(format!(
-                                "Repeats {} \u{2014} click to advance to next cycle",
+                                "Repeats {} automatically when due",
                                 deadline.recurrence.to_lowercase()
-                            ))
-                            .clicked()
-                            {
-                                action = Some(TimelineAction::AdvanceCycle(deadline.clone()));
-                            }
+                            ));
                         }
 
                         if !deadline.subtasks.is_empty() {

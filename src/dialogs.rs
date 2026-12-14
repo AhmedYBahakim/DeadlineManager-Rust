@@ -1224,7 +1224,7 @@ impl SettingsDialog {
                         );
                     });
 
-                    ui.horizontal(|ui| {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         ui.label(RichText::new("Critical <").size(12.5));
                         ui.add(

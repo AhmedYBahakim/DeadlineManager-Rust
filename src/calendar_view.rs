@@ -531,6 +531,18 @@ fn render_side_entry(
                 }
             });
 
+            let desc = deadline.description.trim();
+            if !desc.is_empty() {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(desc)
+                            .size(11.5)
+                            .color(theme.text_muted),
+                    )
+                    .wrap(),
+                );
+            }
+
             ui.horizontal(|ui| {
                 let when = if deadline.all_day {
                     "All day".to_string()

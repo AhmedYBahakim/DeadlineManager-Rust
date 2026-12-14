@@ -1,5 +1,5 @@
 use crate::database::Database;
-use crate::models::{now_local, Note};
+use crate::models::{now_local, Deadline, Note};
 use crate::theme::{blend_over, Theme};
 use crate::widgets::{
     card_action_button, danger_action_button, elide_text, make_splitter, primary_button,
@@ -210,6 +210,7 @@ pub fn render_notes(
     ui: &mut Ui,
     state: &mut NotesState,
     db: &Database,
+    all_deadlines: &[Deadline],
     search_query: &str,
     theme: &Theme,
 ) {
@@ -469,7 +470,26 @@ pub fn render_notes(
                                 );
                             });
 
-                            ui.add_space(8.0);
+                            ui.add_space(6.0);
+
+                            if let Some(note_id) = state.current_note.as_ref().and_then(|n| n.id) {
+                                let linked_titles: Vec<&str> = all_deadlines
+                                    .iter()
+                                    .filter(|d| d.linked_note_id == Some(note_id))
+                                    .map(|d| d.title.as_str())
+                                    .collect();
+                                if !linked_titles.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "\u{1f517} Linked to: {}",
+                                            linked_titles.join(", ")
+                                        ))
+                                        .size(11.5)
+                                        .color(theme.accent),
+                                    );
+                                    ui.add_space(4.0);
+                                }
+                            }
 
                             // Body / Markdown preview
                             let footer_h = 34.0;
