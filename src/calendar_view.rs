@@ -412,8 +412,8 @@ fn render_day_cell(
             let (mut c_bg, mut c_fg) =
                 calendar_chip_colors(theme, cat_for_color, chip_surface, hovered, cfg);
             if outside && !hovered {
-                c_bg = with_alpha(c_bg, 0.45);
-                c_fg = with_alpha(c_fg, 0.55);
+                c_bg = with_alpha(c_bg, 0.22);
+                c_fg = with_alpha(c_fg, 0.35);
             }
             ui.painter()
                 .rect_filled(chip_rect, CornerRadius::same(4), c_bg);
@@ -447,7 +447,7 @@ fn render_day_cell(
         if items.len() > 3 && y + 13.0 <= rect.bottom() - 2.0 {
             let more_text = format!("+{} more", items.len() - 3);
             let more_col = if outside {
-                with_alpha(theme.text_muted, 0.55)
+                with_alpha(theme.text_muted, 0.35)
             } else {
                 theme.text_muted
             };
